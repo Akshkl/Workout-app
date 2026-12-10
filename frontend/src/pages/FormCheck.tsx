@@ -4,7 +4,7 @@ import { Markdown } from "../components/Markdown";
 import { addFormSession, formFeedback, loadFormSessions } from "../lib/data";
 import type { FormSession } from "../lib/types";
 import { EXERCISES, exerciseById } from "../pose/exercises";
-import { loadLandmarker, type ModelVariant } from "../pose/landmarker";
+import { loadLandmarker, releaseLandmarkers, type ModelVariant } from "../pose/landmarker";
 import { RepCounter, type Rep } from "../pose/repCounter";
 import { bestSide, toPixels } from "../pose/skeleton";
 
@@ -37,6 +37,7 @@ export default function FormCheck() {
   const [live, setLive] = useState<Live>(initialLive);
   const [result, setResult] = useState<FormSession | null>(null);
   const [feedback, setFeedback] = useState("");
+  const [feedbackFailed, setFeedbackFailed] = useState(false);
   const [history, setHistory] = useState<FormSession[]>([]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -160,8 +161,19 @@ export default function FormCheck() {
     });
     setResult(saved);
     setHistory((h) => [saved, ...h]);
-    const { error } = await formFeedback(saved, setFeedback);
-    if (error) setFeedback((f) => f || `⚠️ Coach feedback unavailable: ${error}`);
+    // On a phone the pose model and the backup coach can't both fit in GPU memory: free the pose model first.
+    await releaseLandmarkers();
+    await getFeedback(saved);
+  };
+
+  const getFeedback = async (s: FormSession) => {
+    setFeedback("");
+    setFeedbackFailed(false);
+    const { error } = await formFeedback(s, setFeedback);
+    if (error) {
+      setFeedback((f) => f || `⚠️ Coach feedback unavailable: ${error}`);
+      setFeedbackFailed(true);
+    }
   };
 
   return (
@@ -213,6 +225,7 @@ export default function FormCheck() {
           ) : <p>No form issues detected. Nice work!</p>}
           <h4>Coach feedback</h4>
           {feedback ? <Markdown>{feedback}</Markdown> : <span className="muted">Your coach is reviewing…</span>}
+          {feedbackFailed && <button onClick={() => void getFeedback(result)}>Try feedback again</button>}
         </div>
       )}
 

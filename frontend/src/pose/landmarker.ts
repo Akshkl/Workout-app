@@ -45,3 +45,14 @@ export function loadLandmarker(variant: ModelVariant): Promise<PoseLandmarker> {
   }
   return cache.get(variant)!;
 }
+
+/** Free the pose model's GPU memory (the phone coach needs it to write feedback). It reloads on the next start. */
+export async function releaseLandmarkers() {
+  const all = [...cache.values()];
+  cache.clear();
+  for (const p of all) {
+    try {
+      (await p).close();
+    } catch { /* already gone */ }
+  }
+}
