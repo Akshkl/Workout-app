@@ -1,0 +1,6 @@
+{
+  "model_id": "Llama-3.2-1B-Instruct-q4f16_1-MLC",
+  "model_lib": "Llama-3.2-1B-Instruct-q4f16_1_cs1k-webgpu.wasm",
+  "size_mb": 695,
+  "context_window_size": 4096
+}
