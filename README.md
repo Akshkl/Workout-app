@@ -54,7 +54,7 @@ Tests: `cd backend && .venv/bin/pip install -r requirements-dev.txt && .venv/bin
 ## Deploy
 
 Pushing to `main` runs `.github/workflows/deploy.yml`: tests, build, download the pose and backup-coach
-models, and publish to `https://<user>.github.io/workout-app/`. One-time: repo **Settings → Pages →
+models, and publish to `https://<user>.github.io/<repo>/` (for this repo: https://akshkl.github.io/Workout-app/). One-time: repo **Settings → Pages →
 Source: GitHub Actions**.
 
 ## Disclaimer
