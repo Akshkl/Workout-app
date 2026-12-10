@@ -1,8 +1,27 @@
 /** Talking to the PC server: where it is, who is logged in, and whether it is reachable. */
 import { useSyncExternalStore } from "react";
+import * as phone from "./localServer";
 
 const SERVER_KEY = "wa.server";
 const AUTH_KEY = "wa.auth";
+const MODE_KEY = "wa.mode";
+
+// ---------- phone-only mode ----------
+
+/** True when the app runs without a PC: data on the phone, coach via a cloud AI provider. */
+export const isStandalone = () => localStorage.getItem(MODE_KEY) === "standalone";
+
+export function startStandalone(name: string) {
+  phone.createLocalDb(name);
+  localStorage.setItem(MODE_KEY, "standalone");
+  setAuth({ token: "phone", user: { id: 0, username: name || "me" } });
+}
+
+/** Leave phone-only mode (e.g. to connect a PC). Phone data is kept so it can be uploaded. */
+export function leaveStandalone() {
+  localStorage.removeItem(MODE_KEY);
+  setAuth(null);
+}
 
 // ---------- server URL ----------
 
@@ -22,6 +41,7 @@ export function readServerFromLink() {
   const params = new URLSearchParams(location.search);
   const server = params.get("server");
   if (!server) return;
+  if (isStandalone()) leaveStandalone(); // opening a PC link switches to that PC
   setServerUrl(server);
   params.delete("server");
   const qs = params.toString();
@@ -120,6 +140,15 @@ export async function rawFetch(path: string, init: RequestInit = {}, timeoutMs =
 }
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (isStandalone()) {
+    setConnection("online");
+    try {
+      return (await phone.handle(method, path, body)) as T;
+    } catch (e) {
+      if (e instanceof phone.NotFound) throw new HttpError(404, e.message);
+      throw e;
+    }
+  }
   const res = await rawFetch(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
   return res.status === 204 ? (undefined as T) : res.json();
 }
@@ -135,6 +164,10 @@ export async function streamFromServer(
   body: unknown,
   onText: (text: string) => void,
 ): Promise<{ text: string; error?: string }> {
+  if (isStandalone()) {
+    setConnection("online");
+    return phone.stream(path, body, onText);
+  }
   // Generous timeout for the first byte: a big model may take a while to load.
   const res = await rawFetch(path, { method: "POST", body: JSON.stringify(body ?? {}) }, 120000);
   const reader = res.body!.getReader();

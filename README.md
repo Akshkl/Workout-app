@@ -1,8 +1,10 @@
 # Workout App: your AI personal trainer
 
-A phone-first personal trainer. The app is hosted free on **GitHub Pages**; the AI coach and your data
-live on **your own PC**, which your phone reaches through a free **Cloudflare Tunnel**. When the PC is off,
-a small **backup AI model runs on the phone itself** and your data syncs back later.
+A phone-first personal trainer, hosted free on **GitHub Pages**. Two ways to use it:
+
+- **Phone only:** data on the phone, coach via a free cloud AI key (Groq, Gemini, OpenRouter). No PC needed.
+- **With your PC:** the AI coach (Ollama) and your data live on your own PC, reached through a free
+  **Cloudflare Tunnel**. When the PC is off, a small backup model can run on the phone, and data syncs later.
 
 - **Coach chat** that knows your profile, goals, injuries, workout log and form checks
 - **Training and nutrition plans** generated for you, with calculated calorie and macro targets
@@ -12,7 +14,14 @@ a small **backup AI model runs on the phone itself** and your data syncs back la
 
 👉 Full write-up of everything that was built, how it works and why: **[docs/WHAT_WE_BUILT.md](docs/WHAT_WE_BUILT.md)**
 
-## Use it on your phone
+## Use it on your phone, no PC needed
+
+Open **https://akshkl.github.io/Workout-app/** → **Start without a PC** → in **Settings**, pick an AI provider
+(Groq, Google Gemini or OpenRouter), create a free API key on their site, paste it and tap **Test & save**.
+Your data is stored on the phone; the coach's questions go to that provider. Everything else (logging, plans,
+calorie targets, camera form check) works on the phone.
+
+## Use it with your PC (private, bigger local model)
 
 **One-time setup on the PC** (Windows, macOS or Linux): install Python 3.11+, [Ollama](https://ollama.com/download)
 and [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)

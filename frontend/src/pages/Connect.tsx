@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { setServerUrl } from "../lib/http";
+import { setServerUrl, startStandalone } from "../lib/http";
 
 export default function Connect({ onConnected }: { onConnected: () => void }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [name, setName] = useState("");
 
   const connect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,10 +28,30 @@ export default function Connect({ onConnected }: { onConnected: () => void }) {
     }
   };
 
+  const usePhoneOnly = (e: React.FormEvent) => {
+    e.preventDefault();
+    startStandalone(name.trim());
+    location.hash = "#settings"; // first stop: connect the AI coach
+    onConnected();
+  };
+
   return (
-    <div className="center-screen">
-      <form className="card stack auth-card" onSubmit={connect}>
+    <div className="center-screen stack">
+      <form className="card stack auth-card" onSubmit={usePhoneOnly}>
         <h1>🏋️ Personal Trainer</h1>
+        <h3>Use on this phone</h3>
+        <p className="muted">
+          No PC needed. Your data stays on this phone, and the coach uses a cloud AI service with a free API key you
+          set up in the next step.
+        </p>
+        <label>
+          Your name
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Alex" autoComplete="given-name" />
+        </label>
+        <button type="submit">Start without a PC</button>
+      </form>
+      <form className="card stack auth-card" onSubmit={connect}>
+        <h3>Or connect to your PC</h3>
         <p className="muted">
           This app talks to the trainer server running on your PC. On the PC, run <code>python serve.py</code> in
           the <code>backend</code> folder and open the link it prints (or scan its QR code) on this phone.

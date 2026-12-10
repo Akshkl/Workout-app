@@ -22,6 +22,7 @@ them, how to run and deploy it, what is tested, and what's still missing.
 | **Form check** | Rep counting, per-rep score 0-100, live on-screen and spoken cues, session summary plus AI feedback | Phone browser (MediaPipe Pose) |
 | **Offline mode** | Shows saved data, queues new items, uses the backup coach, syncs automatically | Phone |
 | **Installable** | "Add to Home Screen" opens full-screen like an app | Phone |
+| **Phone-only mode** | Use everything without a PC: data on the phone, coach via a cloud AI key | Phone + cloud AI provider |
 
 ---
 
@@ -318,6 +319,33 @@ Bottom tab bar (Home, Coach, Plans, Form, Log) with Profile and Settings in the 
 for notched phones; 16 px inputs (stops iOS zooming); numeric keypads for numbers; web app manifest and
 icons for **Add to Home Screen**; the camera page and the AI library are loaded only when needed.
 
+### 4.5 Phone-only mode (no PC)
+
+Chosen on the first screen (**Start without a PC**). Two ways to run an AI coach without a PC exist:
+on the phone (the backup model, a 0.7 GB download) or in someone's cloud. GitHub can store a model but
+can't run one. This mode uses the cloud, with no download, at the cost of sending coach requests to that
+provider.
+
+- **Same app, different "server":** `src/lib/localServer.ts` answers the same `/api/...` requests as the
+  PC, from data stored on the phone (`localStorage` key `wa.local.db`). `http.ts` routes requests there
+  when the mode is on, so the pages are identical in both modes.
+- **Coach:** `src/lib/cloudLLM.ts` calls any OpenAI-compatible API directly from the phone, streaming the
+  reply. Presets: **Groq** (`llama-3.3-70b-versatile`), **Google Gemini** (`gemini-2.5-flash`) and
+  **OpenRouter** (`meta-llama/llama-3.3-70b-instruct:free`), plus "Other" for any compatible service.
+  Model names change over time and can be edited. **Test & save** sends a 5-token request to check the key.
+  Clear messages for a wrong key (401/403), unknown model (404) and free-limit reached (429).
+- **Context and maths on the phone:** `coachContext.ts` and `nutrition.ts` are TypeScript copies of
+  `backend/app/coach.py` and `nutrition.py` (the full, not compact, context, since cloud models have large
+  windows). A test checks the calorie numbers match the backend's. **Keep the copies in step** when
+  changing either.
+- **Privacy:** the API key and all data stay on the phone; each coach request sends the system prompt
+  (profile, targets, recent workouts, form checks, plan excerpts) and the conversation to the chosen
+  provider. Clearing the browser's site data deletes phone-only data.
+- **Backup model:** if downloaded, it's still used when the cloud provider can't be reached.
+- **Moving to a PC later:** Settings → paste the PC address (or open its QR link) → log in → **Upload to my
+  PC** sends the phone's workouts, form checks, chat, plans and profile through `/api/sync` (safe to
+  retry). The phone keeps a copy under `wa.local.db.uploaded`.
+
 ---
 
 ## 5. Deployment (GitHub, free)
@@ -369,11 +397,15 @@ Backup model: chosen when running the *Store backup coach model* workflow (input
 | `backend/tests/test_nutrition.py` | 2 | Mifflin-St Jeor maths, calorie floor |
 | `frontend/src/pose/pose.test.ts` | 8 | Angles, body side, rep counting, shallow reps, issue persistence |
 | `frontend/src/lib/data.test.ts` | 5 | PC vs phone coach fallback, offline context, outbox, sync |
+| `frontend/src/lib/standalone.test.ts` | 8 | Phone-only mode: calorie maths match backend, data on phone, cloud streaming with context, plans and form feedback, provider error messages, upload hand-off |
 
 **Checked by hand in a real browser (phone emulation)**: open the `?server=` link → sign up → profile →
 log a workout → chat (with a stand-in model server) → stop the PC → saved data still shown → log a workout
 offline → clear message when no backup coach → restart the PC → automatic sync → camera form check
-starts → log out and in. Also: `serve.py` with a stand-in tunnel, and the model download script against a
+starts → log out and in. Phone-only mode end to end (with a stand-in for the Groq API): start without a
+PC → wrong key rejected, good key saved → profile and workout → coach answers with them in its context →
+plan → data survives reload → camera → switch to a PC, sign up, upload: the workout and profile arrive on
+the PC. Also: `serve.py` with a stand-in tunnel, and the model download script against a
 stand-in model server.
 
 **Not yet tested for real** (not possible in the build environment):
@@ -382,12 +414,15 @@ stand-in model server.
 - The backup model running on an actual phone (needs WebGPU hardware and the files from Hugging Face).
 - A real person exercising in front of the camera; the angle thresholds are first guesses to tune.
 - A live Cloudflare tunnel to a phone.
+- Real cloud AI providers (their APIs were stood in for): the preset model names and browser access
+  should be confirmed with a real key.
 
 ---
 
 ## 8. Known limitations
 
-- The PC must be on for full features; the tunnel address changes on each `serve.py` restart (scan the new
+- Phone-only data lives in one browser on one phone, with no backup until it's uploaded to a PC.
+- The PC must be on for the private, local-model setup; the tunnel address changes on each `serve.py` restart (scan the new
   QR code). A *named* Cloudflare tunnel (needs a free Cloudflare account and a domain) gives a fixed address.
 - Profile edits need the PC.
 - Single-angle, side-view pose analysis: it can't see knees caving in or side-to-side imbalances.
@@ -411,3 +446,5 @@ estimates; a fixed tunnel address; push reminders on training days.
    offline store and automatic sync, so the app keeps working away from home.
 4. **Model stored in GitHub:** the backup model's files are kept in this repository (`backup-model`
    branch) instead of being fetched from Hugging Face on every deploy.
+5. **Phone-only mode:** use the app without any PC, with the coach running on a cloud AI provider using
+   your own free API key.

@@ -1,6 +1,6 @@
 import { Component as ReactComponent, lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { health, startBackgroundSync } from "./lib/data";
-import { getServerUrl, useAuth, useConnection } from "./lib/http";
+import { getServerUrl, isStandalone, useAuth, useConnection } from "./lib/http";
 import { checkLocalModel, useLocalStatus } from "./lib/localLLM";
 import { usePendingCount } from "./lib/store";
 import type { Health } from "./lib/types";
@@ -36,7 +36,7 @@ const currentPage = (): PageId => {
 export default function App() {
   const auth = useAuth();
   const [server, setServer] = useState(getServerUrl);
-  if (server === null) return <Connect onConnected={() => setServer(getServerUrl())} />;
+  if (server === null && !isStandalone()) return <Connect onConnected={() => setServer(getServerUrl())} />;
   if (!auth) return <AuthScreen onChangeServer={() => { localStorage.removeItem("wa.server"); setServer(null); }} />;
   return <Shell key={auth.user.id} />;
 }
@@ -59,12 +59,19 @@ function Shell() {
     };
   }, []);
 
+  const [configVersion, setConfigVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setConfigVersion((v) => v + 1);
+    window.addEventListener("wa-config-changed", bump);
+    return () => window.removeEventListener("wa-config-changed", bump);
+  }, []);
   useEffect(() => {
     health().then(setPcHealth).catch(() => setPcHealth(null));
-  }, [page, connection]);
+  }, [page, connection, configVersion]);
 
   const llm = pcHealth?.llm;
-  const offline = connection === "offline";
+  const standalone = isStandalone();
+  const offline = !standalone && connection === "offline";
   const pcModelReady = !offline && llm?.reachable && llm.model_available;
   const backupReady = local.state === "ready" || local.state === "downloaded";
   const { Component } = PAGES[page];
@@ -79,7 +86,9 @@ function Shell() {
           ))}
         </nav>
         <a href="#settings" className={`status ${offline ? "bad" : pcModelReady ? "ok" : "warn"}`}>
-          {offline ? (backupReady ? "📱 Backup coach" : "PC offline") : pcModelReady ? "PC coach" : "PC: no model"}
+          {standalone
+            ? pcModelReady ? `☁️ ${llm?.provider}` : "Add AI key"
+            : offline ? (backupReady ? "📱 Backup coach" : "PC offline") : pcModelReady ? "PC coach" : "PC: no model"}
           {pending > 0 && ` · ${pending}⏳`}
         </a>
         <a href="#profile" className="icon-link" aria-label="Profile">👤</a>
@@ -92,7 +101,12 @@ function Shell() {
           {backupReady ? "The backup coach on your phone answers for now." : <a href="#settings">Set up the backup coach</a>}
         </div>
       )}
-      {!offline && llm && !pcModelReady && (
+      {standalone && llm && !pcModelReady && (
+        <div className="banner">
+          To use the coach, <a href="#settings">add a free AI provider key in Settings</a>. Everything else works already.
+        </div>
+      )}
+      {!standalone && !offline && llm && !pcModelReady && (
         <div className="banner">
           The coach model isn't running on your PC (start Ollama and run <code>ollama pull {llm.model}</code>).
           {backupReady ? " Using the backup coach on your phone meanwhile." : ""}

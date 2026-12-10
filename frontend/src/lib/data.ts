@@ -4,7 +4,10 @@
  * Offline: read the copy, queue new items in the outbox, and use the on-phone coach.
  */
 import type { ChatCompletionMessageParam } from "@mlc-ai/web-llm";
-import { getConnection, HttpError, OfflineError, request, setAuth, streamFromServer, type Auth } from "./http";
+import {
+  getConnection, HttpError, isStandalone, OfflineError, request, setAuth, streamFromServer, type Auth,
+} from "./http";
+import { archiveLocalDb, readDb, type LocalDb } from "./localServer";
 import { getLocalStatus, localModelAvailable, streamLocal } from "./localLLM";
 import { formFeedbackPrompt, offlineActivity } from "./prompts";
 import {
@@ -306,4 +309,35 @@ export function startBackgroundSync(intervalMs = 20000): () => void {
     clearInterval(timer);
     window.removeEventListener("online", onOnline);
   };
+}
+
+// ---------- moving from phone-only mode to a PC ----------
+
+/** Phone-only data that hasn't been uploaded to a PC yet, if any. */
+export function pendingPhoneData(): LocalDb | null {
+  if (isStandalone()) return null;
+  const d = readDb();
+  return d && (d.workouts.length || d.formSessions.length || d.chat.length || d.plans.length || d.profile.updated_at)
+    ? d
+    : null;
+}
+
+/** Upload everything from phone-only mode to the logged-in PC account. */
+export async function uploadPhoneData(): Promise<void> {
+  const d = readDb();
+  if (!d) return;
+  // client_ids make this safe to retry: the PC skips items it already has.
+  const cid = (kind: string, i: number | string | undefined) => `phone-${kind}-${i}`;
+  await request("POST", "/api/sync", {
+    workouts: d.workouts.map((w) => ({ ...w, id: undefined, client_id: cid("w", w.id) })),
+    form_sessions: d.formSessions.map((f) => ({ ...f, id: undefined, client_id: cid("f", f.id) })),
+    chat_messages: d.chat.map((c, i) => ({ ...c, client_id: cid("c", `${i}-${c.created_at}`) })),
+    plans: d.plans.map((p) => ({ ...p, id: undefined, client_id: cid("p", p.id) })),
+  });
+  if (d.profile.updated_at) {
+    const { updated_at: _skip, ...profile } = d.profile;
+    await saveProfile(profile as Profile);
+  }
+  archiveLocalDb();
+  await refreshKit();
 }
