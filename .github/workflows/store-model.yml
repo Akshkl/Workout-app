@@ -1,0 +1,66 @@
+name: Store backup coach model in this repository
+
+# Run this once (Actions tab → "Store backup coach model…" → Run workflow), and again only to
+# change the model. It downloads the on-phone model and commits it to the `backup-model` branch,
+# so the app's deploys take it from this repository instead of Hugging Face. The branch is
+# replaced each time (one commit, no history), so old models don't pile up.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: WebLLM model id (must stay under ~950 MB for GitHub Pages)
+        default: Llama-3.2-1B-Instruct-q4f16_1-MLC
+
+permissions:
+  contents: write  # push the backup-model branch
+  actions: write   # start a fresh deploy afterwards
+
+jobs:
+  store:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+
+      - name: Download the model
+        working-directory: frontend
+        env:
+          WEB_LLM_MODEL: ${{ inputs.model }}
+        run: node scripts/fetch-llm-model.mjs "$RUNNER_TEMP/backup-model"
+
+      - name: Check every file fits GitHub's 100 MB limit
+        run: |
+          big=$(find "$RUNNER_TEMP/backup-model" -type f -size +95M)
+          if [ -n "$big" ]; then echo "Files too large for git: $big"; exit 1; fi
+          du -sh "$RUNNER_TEMP/backup-model"
+
+      - name: Commit to the backup-model branch
+        working-directory: ${{ runner.temp }}/backup-model
+        env:
+          MODEL: ${{ inputs.model }}
+          REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+        run: |
+          cat > README.md <<EOT
+          # Backup coach model
+
+          Files for the on-phone backup coach (\`$MODEL\`), served with the app by GitHub Pages.
+          Created by the "Store backup coach model" workflow. Don't edit by hand; re-run the workflow instead.
+          EOT
+          git init -q -b backup-model
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Backup coach model: $MODEL"
+          git push --force "$REPO_URL" backup-model
+
+      - name: Redeploy the app with the stored model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --repo "${{ github.repository }}" --ref main

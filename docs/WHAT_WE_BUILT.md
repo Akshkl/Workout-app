@@ -266,11 +266,16 @@ stateDiagram-v2
 ### 4.2 Backup coach (on-phone model)
 
 - **Model:** `Llama-3.2-1B-Instruct-q4f16_1-MLC` (4-bit, about 0.7 GB, 4,096-token context), chosen to
-  fit GitHub Pages' 1 GB site limit with room to spare. Change it with `WEB_LLM_MODEL` in the workflow.
-- **Hosting:** the deploy workflow downloads the files from Hugging Face during each build
-  (`scripts/fetch-llm-model.mjs`) and publishes them with the app, so the phone downloads them from
-  GitHub Pages. They aren't committed to git: GitHub rejects files over 100 MB, Pages doesn't serve Git LFS
-  files, and a 0.7 GB binary in the history would make every clone slow.
+  fit GitHub Pages' 1 GB site limit with room to spare. Change it by re-running the *Store backup coach model* workflow with another model id.
+- **Stored in this repository:** the model files (22 weight files, 695 MB, plus tokenizer, config and the
+  WebGPU runtime) are committed to a separate branch, **`backup-model`**, by the *Store backup coach model*
+  workflow (`.github/workflows/store-model.yml`). Every deploy copies them from that branch into the site,
+  so the phone downloads them from GitHub Pages and nothing depends on Hugging Face after that first run.
+  - A separate branch keeps `main` small, so cloning the code stays fast.
+  - Every file is under GitHub's 100 MB limit (checked by the workflow), so plain git works; Git LFS
+    isn't used because GitHub Pages doesn't serve LFS files.
+  - The branch is replaced on each run (a single commit), so changing the model doesn't pile up old copies.
+  - If the branch doesn't exist, the deploy falls back to downloading from Hugging Face.
 - **Download:** once, from **Settings**, stored in the browser's cache storage. Runs in a Web Worker on
   the GPU via WebGPU (Chrome on Android; Safari on iOS 26+).
 - **When it's used:** when the PC can't be reached, or the PC is up but its model isn't running. Replies
@@ -318,8 +323,13 @@ icons for **Add to Home Screen**; the camera page and the AI library are loaded 
 `.github/workflows/deploy.yml` runs on every push to `main`:
 
 1. **test**: backend `pytest`; frontend typecheck and `vitest`.
-2. **build**: `npm ci`, download the pose models, download the backup coach model (cached between runs),
-   `vite build` with base path `/<repo>/`, and fail if the site is over 1 GB.
+2. **build**: `npm ci`, download the pose models, copy the backup coach model from the `backup-model`
+   branch (or download it from Hugging Face if that branch is missing), `vite build` with base path
+   `/<repo>/`, and fail if the site is over 1 GB.
+
+A second workflow, **Store backup coach model** (run by hand from the Actions tab), downloads the model,
+commits it to the `backup-model` branch and starts a fresh deploy. Run it once, and again only to change
+the model (enter any WebLLM model id under ~950 MB).
 3. **deploy**: publish to GitHub Pages at `https://<owner>.github.io/<repo>/`.
 
 **One-time setup:** the repository must be public (free plan), and **Settings → Pages → Source** must be
@@ -341,7 +351,8 @@ icons for **Add to Home Screen**; the camera page and the AI library are loaded 
 | `TOKEN_TTL_DAYS` | `90` | How long a login lasts |
 | `APP_URL` | from git remote | Pages URL used in the printed phone link |
 
-Workflow: `WEB_LLM_MODEL` chooses the backup model (any WebLLM prebuilt model under ~950 MB).
+Backup model: chosen when running the *Store backup coach model* workflow (input `model`).
+`WEB_LLM_MODEL` in `deploy.yml` is only used by the Hugging Face fallback.
 
 ---
 
@@ -396,3 +407,5 @@ estimates; a fixed tunnel address; push reminders on training days.
    reachable through a Cloudflare Tunnel. Accounts were added so each person has their own data.
 3. **PC + phone backup:** a small model served from GitHub runs on the phone when the PC is off, with an
    offline store and automatic sync, so the app keeps working away from home.
+4. **Model stored in GitHub:** the backup model's files are kept in this repository (`backup-model`
+   branch) instead of being fetched from Hugging Face on every deploy.

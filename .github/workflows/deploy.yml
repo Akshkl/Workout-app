@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The backup coach that runs on phones. Must stay under ~950 MB (GitHub Pages' 1 GB site limit).
+  # Fallback only: the backup coach model used if the `backup-model` branch doesn't exist yet.
   WEB_LLM_MODEL: Llama-3.2-1B-Instruct-q4f16_1-MLC
 
 jobs:
@@ -60,15 +60,31 @@ jobs:
       - name: Pose detection models
         working-directory: frontend
         run: npm run setup:pose
-      - name: Cache backup coach model
+      # The backup coach model is stored in this repository on the `backup-model` branch
+      # (see store-model.yml). If that branch doesn't exist yet, fall back to Hugging Face.
+      - name: Backup coach model from this repository
+        id: stored_model
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: backup-model
+          path: frontend/public/models
+      - name: Tidy stored model files
+        if: steps.stored_model.outcome == 'success'
+        run: rm -rf frontend/public/models/.git frontend/public/models/README.md
+      - name: Cache backup coach model (Hugging Face fallback)
+        if: steps.stored_model.outcome != 'success'
         uses: actions/cache@v4
         with:
           path: frontend/public/models
           key: web-llm-${{ env.WEB_LLM_MODEL }}-${{ hashFiles('frontend/package-lock.json') }}
           restore-keys: web-llm-${{ env.WEB_LLM_MODEL }}-
-      - name: Backup coach model (downloaded from Hugging Face, served from Pages)
+      - name: Backup coach model from Hugging Face (fallback)
+        if: steps.stored_model.outcome != 'success'
         working-directory: frontend
-        run: node scripts/fetch-llm-model.mjs
+        run: |
+          rm -rf public/models
+          node scripts/fetch-llm-model.mjs
       - name: Build
         working-directory: frontend
         run: npm run build
