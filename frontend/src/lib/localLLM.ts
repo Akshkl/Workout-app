@@ -126,7 +126,8 @@ function appConfig(m: ModelManifest, cacheBackend: Backend = backend()): AppConf
         model_id: m.model_id,
         model_lib: modelsBase() + m.model_lib,
         low_resource_required: true,
-        overrides: { context_window_size: m.context_window_size },
+        // iPhones give a web page much less memory: a smaller context window keeps the model's cache small.
+        overrides: { context_window_size: isIOS() ? Math.min(2048, m.context_window_size) : m.context_window_size },
       },
     ],
   };
@@ -168,6 +169,36 @@ export async function checkLocalModel(): Promise<LocalStatus> {
 }
 
 let engine: Promise<MLCEngineInterface> | null = null;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** iPhone/iPad (every browser there uses Safari's engine and its tight memory limit). */
+export function isIOS() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+/** Free the model's memory; it reloads from the phone's storage (no download) on the next question. */
+export async function unloadLocalModel() {
+  clearTimeout(idleTimer);
+  if (!engine) return;
+  const e = engine;
+  engine = null;
+  const m = await loadManifest();
+  if (m && status.state === "ready") setStatus({ state: "downloaded", manifest: m });
+  (await e.catch(() => null))?.unload().catch(() => {});
+}
+
+// On an iPhone, a page holding ~1 GB of model is the first thing the system closes ("Can't open this
+// page"), especially in the background. So free it when the app is hidden, and after a quiet minute.
+const IDLE_MS = 60_000;
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && isIOS()) void unloadLocalModel();
+  });
+}
+function scheduleIdleUnload() {
+  clearTimeout(idleTimer);
+  if (isIOS()) idleTimer = setTimeout(() => void unloadLocalModel(), IDLE_MS);
+}
 
 /** Download (first time) and load the model into memory. */
 export function loadLocalModel(): Promise<MLCEngineInterface> {
@@ -229,6 +260,7 @@ export function loadLocalModel(): Promise<MLCEngineInterface> {
       }
       localStorage.removeItem(LOADING_KEY);
       setStatus({ state: "ready", manifest });
+      scheduleIdleUnload();
       return e;
     } catch (err) {
       return fail(errorText(err));
@@ -306,6 +338,7 @@ export async function streamLocal(
   onText: (text: string) => void,
   maxTokens = 800,
 ): Promise<string> {
+  clearTimeout(idleTimer);
   const e = await loadLocalModel();
   let text = "";
   try {
@@ -314,6 +347,7 @@ export async function streamLocal(
       text += chunk.choices[0]?.delta?.content ?? "";
       onText(text);
     }
+    scheduleIdleUnload();
     return text;
   } catch (err) {
     let reason = errorText(err);
