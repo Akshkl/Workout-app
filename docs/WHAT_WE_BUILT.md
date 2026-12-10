@@ -16,9 +16,11 @@ them, how to run and deploy it, what is tested, and what's still missing.
 | **Accounts** | Username and password per person; everyone's data is separate | PC server |
 | **Profile** | Age, sex, height, weight, activity, goal, experience, schedule, equipment, injuries, diet preferences, notes | PC (copy on phone) |
 | **Nutrition targets** | BMR, maintenance calories, target calories, protein, carbs, fat, water | PC (formula, not AI) |
-| **Coach chat** | Streaming chat that uses everything the app knows about you | PC model (Ollama), phone model as backup |
+| **One-flow design** | No tabs: Today (coach feed + today's session) → live session (logging + camera) → feedback; plan & food in a pull-up sheet | Phone |
+| **Coach chat** | Streaming chat on the Today screen, with tap-to-ask suggestions and voice input | PC model (Ollama), phone model as backup |
+| **Quick log** | Type “squat 3x8 60kg” in the coach bar and it's logged as a workout, no AI needed | Phone |
 | **Plans** | Weekly training plan and daily nutrition plan, regenerated on demand | PC model, phone model as backup |
-| **Workout log** | Exercises, sets, reps, weight, duration, effort (RPE), notes | PC (offline queue on phone) |
+| **Workout log** | Live session: tick off sets, weight carried forward and last-time weight shown, effort (RPE), notes; draft survives a reload | PC (offline queue on phone) |
 | **Form check** | Rep counting, per-rep score 0-100, live on-screen and spoken cues, session summary plus AI feedback | Phone browser (MediaPipe Pose) |
 | **Offline mode** | Shows saved data, queues new items, uses the backup coach, syncs automatically | Phone |
 | **Installable** | "Add to Home Screen" opens full-screen like an app | Phone |
@@ -213,21 +215,26 @@ sizes: 3-4B for 8 GB RAM, 7-9B for 16 GB RAM or 8 GB VRAM, 14-32B for 24 GB+ VRA
 ## 4. The phone app (frontend): `frontend/`
 
 **Stack:** React 19, TypeScript, Vite. `react-markdown` for coach replies, `@mediapipe/tasks-vision` for
-pose detection, `@mlc-ai/web-llm` for the backup model. Hash-based routing (`#coach`), which suits GitHub
-Pages.
+pose detection, `@mlc-ai/web-llm` for the backup model. Hash-based routing (`#today`, `#session`, …), which suits GitHub
+Pages. Look: dark background, lime accent, Space Grotesk headings, Inter body text; designed first as a
+clickable mock-up on a Claude design canvas.
 
 | Path | Responsibility |
 |---|---|
-| `src/App.tsx` | Connect → login → app shell; header status, offline banner, bottom tab bar |
-| `src/pages/Connect.tsx` | Enter or receive the server address (`?server=` link) |
+| `src/App.tsx` | Connect → login → app shell; routes between screens (old `#coach`-style links still work) |
+| `src/pages/Connect.tsx` | Enter or receive the server address (`?server=` link), or start phone-only |
 | `src/pages/AuthScreen.tsx` | Log in / create account |
-| `src/pages/Dashboard.tsx` | Targets, this week's workouts, latest form score |
-| `src/pages/Coach.tsx` | Chat; marks replies written by the backup coach |
-| `src/pages/Plans.tsx` | Training and nutrition plans |
-| `src/pages/Workouts.tsx` | Log and history; marks entries not yet synced |
-| `src/pages/FormCheck.tsx` | Camera, pose overlay, rep counter, cues, summary, feedback |
+| `src/pages/Today.tsx` | Home: today's session from your plan, weekly ring, targets, form score, coach feed with suggestions, quick log, voice input, camera button |
+| `src/pages/Session.tsx` | Live workout: exercises and sets to tick off, camera form check in place, feedback card, finish with effort and notes |
+| `src/pages/Week.tsx` | Pull-up sheet: week strip and each day's session, food targets, full plan, (re)generate |
+| `src/pages/History.tsx` | Workouts and form checks by day, with delete and saved feedback |
+| `src/components/FormCamera.tsx` | Camera, pose overlay, rep counter, live and spoken cues |
+| `src/components/FormResult.tsx` | Score, a bar per rep (tap for detail), coach feedback, follow-up questions, retry |
 | `src/pages/Profile.tsx` | Profile form and targets |
-| `src/pages/Settings.tsx` | Account, server and sync status, backup coach download, install tips |
+| `src/pages/Settings.tsx` | Account, server and sync status, AI provider, backup coach download and diagnostics, install tips |
+| `src/lib/status.ts` | Which coach answers right now (status pill and notices) |
+| `src/lib/quickLog.ts` | Understands typed logs like “bench 4 x 6 @ 70 kg”, “plank 3x45s”, lbs |
+| `src/lib/todayPlan.ts` | Finds today's section (weekday or “Day N”) and its exercises in the plan text |
 | `src/lib/http.ts` | Server address, auth token, connection state, requests, streaming |
 | `src/lib/store.ts` | Per-user copy of data on the phone + outbox of unsynced items |
 | `src/lib/data.ts` | Everything pages call: PC first, phone fallback, sync |
@@ -302,8 +309,9 @@ stateDiagram-v2
    threshold are ignored.
 6. **Form rules** are checked every frame during a rep; a cue counts only if it appears in at least 3
    frames (filters jitter). Not reaching target depth adds the depth cue. **Score** = 100 − 30 per issue.
-7. **Feedback**: live cue and last-rep score on screen; spoken rep count and first issue. When you stop,
-   the summary is saved and the coach writes short feedback.
+7. **Feedback**: live cue and last-rep score on screen; spoken rep count and first issue. When you tap
+   **Done**, the pose model is closed (on a phone it and the on-phone coach can't share GPU memory), the
+   summary is saved, the reps fill the current set of the workout, and the coach writes short feedback.
 
 | Exercise | Driving angle | Start / target / attempt | Form rules |
 |---|---|---|---|
@@ -315,7 +323,8 @@ Adding an exercise means adding one entry to `src/pose/exercises.ts`.
 
 ### 4.4 Mobile details
 
-Bottom tab bar (Home, Coach, Plans, Form, Log) with Profile and Settings in the header; safe-area padding
+No tab bar: everything starts from Today, with History and Profile in its header and Settings behind the
+status pill or Profile. The coach bar is pinned to the bottom. 44 px touch targets; safe-area padding
 for notched phones; 16 px inputs (stops iOS zooming); numeric keypads for numbers; web app manifest and
 icons for **Add to Home Screen**; the camera page and the AI library are loaded only when needed.
 
@@ -397,6 +406,8 @@ Backup model: chosen when running the *Store backup coach model* workflow (input
 | `backend/tests/test_nutrition.py` | 2 | Mifflin-St Jeor maths, calorie floor |
 | `frontend/src/pose/pose.test.ts` | 8 | Angles, body side, rep counting, shallow reps, issue persistence |
 | `frontend/src/lib/data.test.ts` | 5 | PC vs phone coach fallback, offline context, outbox, sync |
+| `frontend/src/lib/helpers.test.ts` | 5 | Quick-log parsing (kg, lbs, seconds, questions left alone); finding today's session in plans with different heading styles |
+| `frontend/src/lib/errorText.test.ts` | 1 | Errors from the on-phone coach always have readable text |
 | `frontend/src/lib/standalone.test.ts` | 8 | Phone-only mode: calorie maths match backend, data on phone, cloud streaming with context, plans and form feedback, provider error messages, upload hand-off |
 
 **Checked by hand in a real browser (phone emulation)**: open the `?server=` link → sign up → profile →
@@ -448,3 +459,8 @@ estimates; a fixed tunnel address; push reminders on training days.
    branch) instead of being fetched from Hugging Face on every deploy.
 5. **Phone-only mode:** use the app without any PC, with the coach running on a cloud AI provider using
    your own free API key.
+6. **Backup coach on iPhone:** stored in IndexedDB (Safari lost the 125 MB file in its Cache API),
+   self-repair of damaged downloads, readable errors and a Diagnostics panel; the camera's pose model is
+   freed before the coach writes form feedback.
+7. **Redesign:** one coach-led flow instead of separate tabs (Today → session → feedback, plan and food
+   in a sheet), quick logging by typing, voice input, and a new dark-and-lime look.

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { TopBar } from "../components/TopBar";
 import { pendingPhoneData, uploadPhoneData, logout, syncNow } from "../lib/data";
 import { getCloudConfig, PRESETS, setCloudConfig, testCloud, type CloudConfig } from "../lib/cloudLLM";
 import { getAuth, getServerUrl, isStandalone, leaveStandalone, setServerUrl, useConnection } from "../lib/http";
@@ -31,8 +32,9 @@ export default function Settings() {
   const standalone = isStandalone();
 
   return (
-    <div className="stack">
-      <h1>Settings</h1>
+    <>
+    <TopBar title="Settings" back="#profile" />
+    <div className="page">
 
       {standalone ? <PhoneOnlySettings /> : <>
       <UploadPhoneData />
@@ -40,7 +42,7 @@ export default function Settings() {
         <h3>Account</h3>
         <p>Logged in as <b>{auth?.user.username}</b></p>
         <div className="row wrap">
-          <a href="#profile"><button className="secondary">Edit profile</button></a>
+          <a className="btn ghost" href="#profile">Edit profile</a>
           <button className="secondary" onClick={() => logout()}>Log out</button>
         </div>
       </div>
@@ -118,6 +120,7 @@ export default function Settings() {
         </p>
       </div>
     </div>
+    </>
   );
 }
 

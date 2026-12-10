@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { Icon } from "../components/Icon";
+import { TopBar } from "../components/TopBar";
 import { loadProfile, loadTargets, saveProfile } from "../lib/data";
 import { OfflineError } from "../lib/http";
 import type { Profile, Targets } from "../lib/types";
@@ -64,8 +66,9 @@ export default function ProfilePage() {
   };
 
   return (
-    <form className="stack" onSubmit={save}>
-      <h1>Your profile</h1>
+    <>
+    <TopBar title="Your profile" right={<a className="icon-btn" href="#settings" aria-label="Settings"><Icon name="settings" /></a>} />
+    <form className="page" onSubmit={save}>
       <p className="muted">The more your coach knows, the better its advice.</p>
       <div className="form-grid">
         {FIELDS.map((f) => (
@@ -104,5 +107,6 @@ export default function ProfilePage() {
         </div>
       )}
     </form>
+    </>
   );
 }
