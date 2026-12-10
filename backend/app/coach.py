@@ -20,6 +20,10 @@ physiotherapist for pain, medical conditions or anything beyond general fitness 
 - If key information is missing, ask a short follow-up question.
 - Keep answers focused and use Markdown (headings, lists, tables) when it helps."""
 
+PERSONA_COMPACT = """You are "Coach", an encouraging personal trainer and nutrition coach. Use the user's data \
+below. Be concrete (sets x reps, rest, portions) and brief. Use the given calorie targets. For pain, injuries or \
+medical issues, give safe options and suggest seeing a professional. Use Markdown."""
+
 GOAL_LABEL = {
     "lose_fat": "lose fat",
     "build_muscle": "build muscle",
@@ -28,15 +32,16 @@ GOAL_LABEL = {
 }
 
 
-def get_or_create_profile(session: Session) -> Profile:
-    profile = session.get(Profile, 1)
+def get_or_create_profile(session: Session, user_id: int) -> Profile:
+    query = select(Profile).where(Profile.user_id == user_id)
+    profile = session.exec(query).first()
     if profile is None:
-        session.add(Profile(id=1))
+        session.add(Profile(user_id=user_id))
         try:
             session.commit()
         except IntegrityError:  # another request created it first
             session.rollback()
-        profile = session.get(Profile, 1)
+        profile = session.exec(query).first()
     return profile
 
 
@@ -51,8 +56,8 @@ def _fmt_sets(sets: list[dict]) -> str:
     return ", ".join(parts) or "-"
 
 
-def build_context(session: Session) -> str:
-    p = get_or_create_profile(session)
+def build_context(session: Session, user_id: int, compact: bool = False) -> str:
+    p = get_or_create_profile(session, user_id)
     t = compute_targets(p)
     lines = [
         "## User profile",
@@ -75,7 +80,8 @@ def build_context(session: Session) -> str:
         f"fat {t.fat_g} g; water ~{t.water_l} L",
     ]
 
-    workouts = session.exec(select(Workout).order_by(Workout.performed_at.desc()).limit(10)).all()
+    recent_workouts = select(Workout).where(Workout.user_id == user_id).order_by(Workout.performed_at.desc())
+    workouts = session.exec(recent_workouts.limit(4 if compact else 10)).all()
     lines += ["", "## Recent workouts (newest first)"]
     if not workouts:
         lines.append("- None logged yet.")
@@ -89,7 +95,8 @@ def build_context(session: Session) -> str:
         if w.notes:
             lines.append(f"  - Notes: {w.notes}")
 
-    forms = session.exec(select(FormSession).order_by(FormSession.created_at.desc()).limit(5)).all()
+    recent_forms = select(FormSession).where(FormSession.user_id == user_id).order_by(FormSession.created_at.desc())
+    forms = session.exec(recent_forms.limit(3 if compact else 5)).all()
     lines += ["", "## Recent camera form checks (newest first)"]
     if not forms:
         lines.append("- None yet.")
@@ -101,16 +108,19 @@ def build_context(session: Session) -> str:
 
     for kind in PlanKind:
         plan = session.exec(
-            select(Plan).where(Plan.kind == kind).order_by(Plan.created_at.desc()).limit(1)
+            select(Plan).where(Plan.user_id == user_id, Plan.kind == kind).order_by(Plan.created_at.desc()).limit(1)
         ).first()
         if plan:
-            lines += ["", f"## Current {kind.value} plan (created {plan.created_at:%Y-%m-%d})", plan.content[:2500]]
+            excerpt = plan.content[: 600 if compact else 2500]
+            lines += ["", f"## Current {kind.value} plan (created {plan.created_at:%Y-%m-%d})", excerpt]
 
     return "\n".join(lines)
 
 
-def system_prompt(session: Session) -> str:
-    return f"{PERSONA}\n\n# What you know about the user\n\n{build_context(session)}"
+def system_prompt(session: Session, user_id: int, compact: bool = False) -> str:
+    """compact=True trims history for the small on-phone model, which has a 4k-token context."""
+    persona = PERSONA_COMPACT if compact else PERSONA
+    return f"{persona}\n\n# What you know about the user\n\n{build_context(session, user_id, compact)}"
 
 
 PLAN_PROMPTS = {
@@ -131,8 +141,8 @@ Format in Markdown.""",
 }
 
 
-def plan_prompt(session: Session, kind: PlanKind, extra: str = "") -> str:
-    p = get_or_create_profile(session)
+def plan_prompt(session: Session, user_id: int, kind: PlanKind, extra: str = "") -> str:
+    p = get_or_create_profile(session, user_id)
     text = PLAN_PROMPTS[kind].format(days=p.days_per_week, minutes=p.session_minutes)
     if extra.strip():
         text += f"\n\nAdditional instructions from me: {extra.strip()}"

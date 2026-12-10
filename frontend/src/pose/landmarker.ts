@@ -15,15 +15,17 @@ async function exists(url: string) {
   }
 }
 
+const local = (path: string) => `${import.meta.env.BASE_URL}mediapipe/${path}`;
+
 const cache = new Map<ModelVariant, Promise<PoseLandmarker>>();
 
 /** Load the pose model, preferring local files (npm run setup:pose) and falling back to the CDN. */
 export function loadLandmarker(variant: ModelVariant): Promise<PoseLandmarker> {
   if (!cache.has(variant)) {
     const p = (async () => {
-      const local = await exists(`/mediapipe/pose_landmarker_${variant}.task`);
-      const fileset = await FilesetResolver.forVisionTasks(local ? "/mediapipe/wasm" : CDN_WASM);
-      const modelAssetPath = local ? `/mediapipe/pose_landmarker_${variant}.task` : cdnModel(variant);
+      const hasLocal = await exists(local(`pose_landmarker_${variant}.task`));
+      const fileset = await FilesetResolver.forVisionTasks(hasLocal ? local("wasm") : CDN_WASM);
+      const modelAssetPath = hasLocal ? local(`pose_landmarker_${variant}.task`) : cdnModel(variant);
       const create = (delegate: "GPU" | "CPU") =>
         PoseLandmarker.createFromOptions(fileset, {
           baseOptions: { modelAssetPath, delegate },

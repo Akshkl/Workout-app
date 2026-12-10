@@ -28,4 +28,9 @@ def stream_and_save(llm: LLM, messages: list[Message], on_done: Callable[[Sessio
                 on_done(session, text)
                 session.commit()
 
-    return StreamingResponse(gen(), media_type="text/plain; charset=utf-8", headers={"X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        gen(),
+        # text/event-stream stops proxies such as Cloudflare Tunnel from buffering the reply.
+        media_type="text/event-stream; charset=utf-8",
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+    )

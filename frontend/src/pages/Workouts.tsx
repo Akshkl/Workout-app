@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, type ExerciseEntry, type Workout } from "../api";
+import { addWorkout, deleteWorkout, loadWorkouts } from "../lib/data";
+import { OfflineError } from "../lib/http";
+import type { ExerciseEntry, Workout } from "../lib/types";
 
 const emptyExercise = (): ExerciseEntry => ({ name: "", sets: [{ reps: null, weight_kg: null }] });
 const numOrNull = (v: string) => (v === "" ? null : Number(v));
@@ -12,7 +14,9 @@ export default function Workouts() {
   const [notes, setNotes] = useState("");
   const [exercises, setExercises] = useState<ExerciseEntry[]>([emptyExercise()]);
 
-  const load = () => api.workouts().then(setList);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () => loadWorkouts().then(setList);
   useEffect(() => { load(); }, []);
 
   const updateEx = (i: number, ex: ExerciseEntry) => setExercises(exercises.map((e, j) => (j === i ? ex : e)));
@@ -22,7 +26,7 @@ export default function Workouts() {
     const cleaned = exercises
       .filter((ex) => ex.name.trim())
       .map((ex) => ({ ...ex, sets: ex.sets.filter((s) => s.reps != null || s.weight_kg != null) }));
-    await api.addWorkout({
+    await addWorkout({
       title: title.trim() || "Workout",
       duration_min: numOrNull(duration),
       rpe: numOrNull(rpe),
@@ -33,9 +37,14 @@ export default function Workouts() {
     load();
   };
 
-  const remove = async (id: number) => {
+  const remove = async (w: Workout) => {
     if (!confirm("Delete this workout?")) return;
-    await api.deleteWorkout(id);
+    setError(null);
+    try {
+      await deleteWorkout(w);
+    } catch (e) {
+      setError(e instanceof OfflineError ? "Deleting synced workouts needs your PC to be online." : (e as Error).message);
+    }
     load();
   };
 
@@ -46,8 +55,8 @@ export default function Workouts() {
         <h3>Log a workout</h3>
         <div className="row wrap">
           <input className="grow" placeholder="Title (e.g. Push day)" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <input type="number" placeholder="Minutes" value={duration} onChange={(e) => setDuration(e.target.value)} />
-          <input type="number" min={1} max={10} placeholder="Effort 1-10" value={rpe} onChange={(e) => setRpe(e.target.value)} />
+          <input type="number" inputMode="numeric" placeholder="Minutes" value={duration} onChange={(e) => setDuration(e.target.value)} />
+          <input type="number" inputMode="numeric" min={1} max={10} placeholder="Effort 1-10" value={rpe} onChange={(e) => setRpe(e.target.value)} />
         </div>
         {exercises.map((ex, i) => (
           <div key={i} className="exercise">
@@ -61,9 +70,9 @@ export default function Workouts() {
             {ex.sets.map((s, k) => (
               <div key={k} className="row set">
                 <span className="muted">Set {k + 1}</span>
-                <input type="number" placeholder="Reps" value={s.reps ?? ""}
+                <input type="number" inputMode="numeric" placeholder="Reps" value={s.reps ?? ""}
                        onChange={(e) => updateEx(i, { ...ex, sets: ex.sets.map((x, m) => (m === k ? { ...x, reps: numOrNull(e.target.value) } : x)) })} />
-                <input type="number" step="any" placeholder="kg" value={s.weight_kg ?? ""}
+                <input type="number" inputMode="decimal" step="any" placeholder="kg" value={s.weight_kg ?? ""}
                        onChange={(e) => updateEx(i, { ...ex, sets: ex.sets.map((x, m) => (m === k ? { ...x, weight_kg: numOrNull(e.target.value) } : x)) })} />
               </div>
             ))}
@@ -78,16 +87,17 @@ export default function Workouts() {
       </form>
 
       <h3>History</h3>
+      {error && <div className="error">{error}</div>}
       {list.length === 0 && <p className="muted">Nothing logged yet.</p>}
       {list.map((w) => (
-        <div key={w.id} className="card">
+        <div key={w.id ?? w.client_id} className="card">
           <div className="row between">
-            <b>{w.title}</b>
+            <b>{w.title}{w.pending && <span className="tag"> 📱 not synced yet</span>}</b>
             <span className="muted">
               {w.performed_at && new Date(w.performed_at).toLocaleDateString()}
               {w.duration_min ? ` · ${w.duration_min} min` : ""}
               {w.rpe ? ` · RPE ${w.rpe}` : ""}
-              <button className="link" onClick={() => remove(w.id!)}>Delete</button>
+              <button className="link" onClick={() => remove(w)}>Delete</button>
             </span>
           </div>
           <ul>

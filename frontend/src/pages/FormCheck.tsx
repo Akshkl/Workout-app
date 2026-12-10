@@ -1,7 +1,8 @@
 import { DrawingUtils, PoseLandmarker } from "@mediapipe/tasks-vision";
 import { useEffect, useRef, useState } from "react";
-import { api, streamCoach, type FormSession } from "../api";
 import { Markdown } from "../components/Markdown";
+import { addFormSession, formFeedback, loadFormSessions } from "../lib/data";
+import type { FormSession } from "../lib/types";
 import { EXERCISES, exerciseById } from "../pose/exercises";
 import { loadLandmarker, type ModelVariant } from "../pose/landmarker";
 import { RepCounter, type Rep } from "../pose/repCounter";
@@ -29,6 +30,8 @@ export default function FormCheck() {
   const [exerciseId, setExerciseId] = useState(EXERCISES[0].id);
   const [variant, setVariant] = useState<ModelVariant>("lite");
   const [voice, setVoice] = useState(true);
+  const [facing, setFacing] = useState<"user" | "environment">("user");
+  const [aspect, setAspect] = useState(16 / 9);
   const [status, setStatus] = useState<"idle" | "loading" | "running">("idle");
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState<Live>(initialLive);
@@ -47,7 +50,7 @@ export default function FormCheck() {
   const exercise = exerciseById(exerciseId);
 
   useEffect(() => {
-    api.formSessions().then(setHistory);
+    loadFormSessions().then(setHistory);
     return () => stopRef.current();
   }, []);
 
@@ -61,7 +64,10 @@ export default function FormCheck() {
     let landmarker: PoseLandmarker;
     try {
       [stream, landmarker] = await Promise.all([
-        navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false }),
+        navigator.mediaDevices.getUserMedia({
+          video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        }),
         loadLandmarker(variant),
       ]);
     } catch (e) {
@@ -75,6 +81,9 @@ export default function FormCheck() {
     await video.play();
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
+    setAspect(video.videoWidth / video.videoHeight);
+    // Keep the phone screen on during the set.
+    const wakeLock = await navigator.wakeLock?.request("screen").catch(() => null);
     const ctx = canvas.getContext("2d")!;
     const draw = new DrawingUtils(ctx);
 
@@ -129,6 +138,7 @@ export default function FormCheck() {
       cancelAnimationFrame(raf);
       stream.getTracks().forEach((t) => t.stop());
       video.srcObject = null;
+      void wakeLock?.release();
       stopRef.current = () => {};
     };
   };
@@ -143,14 +153,14 @@ export default function FormCheck() {
       setError("No reps detected, so nothing was saved. Check the camera setup tips and try again.");
       return;
     }
-    const saved = await api.addFormSession({
+    const saved = await addFormSession({
       exercise: exercise.name,
       duration_s: (performance.now() - startedAt.current) / 1000,
       ...summary,
     });
     setResult(saved);
     setHistory((h) => [saved, ...h]);
-    const { error } = await streamCoach(`/api/form-sessions/${saved.id}/feedback`, {}, setFeedback);
+    const { error } = await formFeedback(saved, setFeedback);
     if (error) setFeedback((f) => f || `⚠️ Coach feedback unavailable: ${error}`);
   };
 
@@ -166,6 +176,10 @@ export default function FormCheck() {
           <option value="lite">Pose model: Lite (fast)</option>
           <option value="full">Pose model: Full (accurate)</option>
         </select>
+        <select value={facing} onChange={(e) => setFacing(e.target.value as "user" | "environment")} disabled={status !== "idle"}>
+          <option value="user">Front camera</option>
+          <option value="environment">Back camera</option>
+        </select>
         <label className="inline"><input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} /> Voice cues</label>
         {status === "running" ? (
           <button onClick={stop}>Stop & get feedback</button>
@@ -173,10 +187,11 @@ export default function FormCheck() {
           <button onClick={start} disabled={status === "loading"}>{status === "loading" ? "Loading model…" : "Start camera"}</button>
         )}
       </div>
-      <p className="muted">📷 {exercise.setup} Video is processed in your browser and never leaves your device.</p>
+      <p className="muted">📷 {exercise.setup} Video is analysed on this phone and never uploaded. Prop the phone up so it can see you.</p>
       {error && <div className="error">{error}</div>}
 
-      <div className={`stage ${status === "idle" ? "hidden" : ""}`}>
+      <div className={`stage ${status === "idle" ? "hidden" : ""} ${facing === "user" ? "mirror" : ""}`}
+           style={{ aspectRatio: String(aspect) }}>
         <video ref={videoRef} playsInline muted />
         <canvas ref={canvasRef} />
         {status === "running" && (
@@ -192,6 +207,7 @@ export default function FormCheck() {
       {result && (
         <div className="card">
           <h3>{result.exercise}: {result.reps} reps · score {result.avg_score}/100</h3>
+          {result.pending && <p className="muted">📱 Saved on your phone; syncs to your PC when it's reachable.</p>}
           {Object.keys(result.issues).length > 0 ? (
             <ul>{Object.entries(result.issues).map(([k, v]) => <li key={k}>{k} <span className="muted">({v} of {result.reps} reps)</span></li>)}</ul>
           ) : <p>No form issues detected. Nice work!</p>}
@@ -203,10 +219,11 @@ export default function FormCheck() {
       {history.length > 0 && (
         <>
           <h3>Past form checks</h3>
-          {history.filter((h) => h.id !== result?.id).slice(0, 10).map((h) => (
-            <details key={h.id} className="card">
+          {history.filter((h) => h !== result && (h.id === undefined || h.id !== result?.id)).slice(0, 10).map((h) => (
+            <details key={h.id ?? h.client_id} className="card">
               <summary>
                 {new Date(h.created_at).toLocaleDateString()} · {h.exercise} · {h.reps} reps · {h.avg_score}/100
+                {h.pending && " · 📱"}
               </summary>
               {Object.entries(h.issues).map(([k, v]) => <div key={k}>• {k} ({v}x)</div>)}
               {h.ai_feedback && <Markdown>{h.ai_feedback}</Markdown>}

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, type Profile, type Targets } from "../api";
+import { loadProfile, loadTargets, saveProfile } from "../lib/data";
+import { OfflineError } from "../lib/http";
+import type { Profile, Targets } from "../lib/types";
 
 type Field<K extends keyof Profile = keyof Profile> = {
   key: K;
@@ -36,10 +38,11 @@ export default function ProfilePage() {
   const [p, setP] = useState<Profile | null>(null);
   const [targets, setTargets] = useState<Targets | null>(null);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.profile().then(setP);
-    api.targets().then(setTargets);
+    loadProfile().then((x) => setP(x ?? null));
+    loadTargets().then((x) => setTargets(x ?? null));
   }, []);
   if (!p) return <p>Loading...</p>;
 
@@ -50,9 +53,14 @@ export default function ProfilePage() {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    setP(await api.saveProfile(p));
-    setTargets(await api.targets());
-    setSaved(true);
+    setError(null);
+    try {
+      setP(await saveProfile(p));
+      setTargets((await loadTargets()) ?? null);
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof OfflineError ? "Your PC is offline. Profile changes need it; try again later." : (err as Error).message);
+    }
   };
 
   return (
@@ -71,7 +79,7 @@ export default function ProfilePage() {
               <textarea rows={2} value={String(p[f.key] ?? "")} placeholder={f.placeholder}
                         onChange={(e) => set(f.key, e.target.value, f.type)} />
             ) : (
-              <input type={f.type} value={String(p[f.key] ?? "")} step="any"
+              <input type={f.type} value={String(p[f.key] ?? "")} step="any" inputMode={f.type === "number" ? "decimal" : undefined}
                      onChange={(e) => set(f.key, e.target.value, f.type)} />
             )}
           </label>
@@ -81,6 +89,7 @@ export default function ProfilePage() {
         <button type="submit">Save profile</button>
         {saved && <span className="ok-text">Saved ✓</span>}
       </div>
+      {error && <div className="error">{error}</div>}
       {targets && (
         <div className="card">
           <h3>Your calculated targets</h3>

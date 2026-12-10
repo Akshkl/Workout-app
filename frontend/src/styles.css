@@ -14,11 +14,14 @@ code { background: #00000055; padding: 1px 5px; border-radius: 4px; }
 
 header { display: flex; align-items: center; gap: 20px; padding: 12px 24px; border-bottom: 1px solid var(--border);
   background: var(--panel); position: sticky; top: 0; z-index: 10; flex-wrap: wrap; }
-.brand { font-weight: 700; }
-nav { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
-nav a { color: var(--muted); text-decoration: none; padding: 6px 12px; border-radius: 8px; }
-nav a.active, nav a:hover { color: var(--text); background: #ffffff10; }
-.status { font-size: 0.8rem; padding: 4px 10px; border-radius: 999px; }
+.brand { font-weight: 700; color: var(--text); text-decoration: none; }
+.top-nav { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
+.top-nav a { color: var(--muted); text-decoration: none; padding: 6px 12px; border-radius: 8px; }
+.top-nav a.active, .top-nav a:hover { color: var(--text); background: #ffffff10; }
+.icon-link { text-decoration: none; font-size: 1.15rem; }
+.status { font-size: 0.8rem; padding: 4px 10px; border-radius: 999px; text-decoration: none; white-space: nowrap; }
+.status.warn { background: #f59e0b22; color: #fbbf24; }
+.bottom-nav { display: none; }
 .status.ok { background: #4ade8022; color: var(--accent); }
 .status.bad { background: #f8717122; color: var(--danger); }
 .banner { background: #f59e0b22; border-bottom: 1px solid #f59e0b55; padding: 10px 24px; font-size: 0.9rem; }
@@ -67,9 +70,10 @@ label.inline { flex-direction: row; align-items: center; }
 .markdown th, .markdown td { border: 1px solid var(--border); padding: 4px 8px; }
 .markdown p:first-child, .markdown h1:first-child, .markdown h2:first-child { margin-top: 0; }
 
-.stage { position: relative; border-radius: 12px; overflow: hidden; background: #000; aspect-ratio: 16 / 9; }
+.stage { position: relative; border-radius: 12px; overflow: hidden; background: #000; max-height: 75vh; margin: 0 auto; width: 100%; }
 .stage.hidden { display: none; }
-.stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform: scaleX(-1); }
+.stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.stage.mirror video, .stage.mirror canvas { transform: scaleX(-1); }
 .hud { position: absolute; top: 12px; left: 12px; background: #000000aa; padding: 12px 16px; border-radius: 10px;
   display: flex; flex-direction: column; gap: 4px; min-width: 180px; }
 .hud .reps { font-size: 2.4rem; font-weight: 800; }
@@ -77,3 +81,35 @@ label.inline { flex-direction: row; align-items: center; }
 .cue { font-weight: 700; color: var(--accent); font-size: 1.1rem; }
 .cue.warn { color: #fbbf24; }
 details summary { cursor: pointer; }
+
+.tag { font-size: 0.75rem; color: #fbbf24; font-weight: 500; margin-bottom: 4px; }
+.small { font-size: 0.85rem; }
+.inline-link { padding: 0; }
+progress { width: 100%; height: 10px; accent-color: var(--accent); }
+.center-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.auth-card { width: 100%; max-width: 420px; }
+
+/* ---------- phones ---------- */
+@media (max-width: 720px) {
+  header { padding: 10px 14px; gap: 10px; padding-top: max(10px, env(safe-area-inset-top)); }
+  .top-nav { display: none; }
+  .brand { flex: 1; }
+  main { padding: 14px 14px calc(80px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 1.35rem; }
+  .banner { padding: 8px 14px; font-size: 0.85rem; }
+  .bottom-nav { display: flex; position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; background: var(--panel);
+    border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
+  .bottom-nav a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0;
+    font-size: 0.7rem; color: var(--muted); text-decoration: none; }
+  .bottom-nav a span { font-size: 1.25rem; }
+  .bottom-nav a.active { color: var(--accent); }
+  .chat { height: calc(100dvh - 170px); }
+  .msg { max-width: 92%; }
+  input, select, textarea { font-size: 16px; } /* stops iOS zooming into fields */
+  button { padding: 10px 16px; }
+  .row.wrap > * { flex: 1 1 auto; }
+  .set input { width: 76px; }
+  .hud { top: 8px; left: 8px; padding: 8px 12px; min-width: 140px; }
+  .hud .reps { font-size: 1.9rem; }
+  .grid { grid-template-columns: 1fr; }
+}

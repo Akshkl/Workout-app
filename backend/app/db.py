@@ -14,10 +14,6 @@ def init_db() -> None:
     from . import models  # noqa: F401  (registers tables)
 
     SQLModel.metadata.create_all(engine)
-    from .coach import get_or_create_profile
-
-    with Session(engine) as session:
-        get_or_create_profile(session)
 
 
 def get_session() -> Iterator[Session]:

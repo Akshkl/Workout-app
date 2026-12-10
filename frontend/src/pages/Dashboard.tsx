@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type FormSession, type Profile, type Targets, type Workout } from "../api";
+import { loadFormSessions, loadProfile, loadTargets, loadWorkouts } from "../lib/data";
+import type { FormSession, Profile, Targets, Workout } from "../lib/types";
 
 export default function Dashboard() {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -8,22 +9,23 @@ export default function Dashboard() {
   const [forms, setForms] = useState<FormSession[]>([]);
 
   useEffect(() => {
-    api.profile().then(setProfile);
-    api.targets().then(setTargets);
-    api.workouts().then(setWorkouts);
-    api.formSessions().then(setForms);
+    loadProfile().then((p) => setProfile(p ?? null));
+    loadTargets().then((t) => setTargets(t ?? null));
+    loadWorkouts().then(setWorkouts);
+    loadFormSessions().then(setForms);
   }, []);
 
   const weekAgo = Date.now() - 7 * 864e5;
   const thisWeek = workouts.filter((w) => w.performed_at && Date.parse(w.performed_at) > weekAgo).length;
-  const needsProfile = profile?.name === "";
+  // Every new account starts with these defaults; nudge the user to fill in their real details.
+  const needsProfile = profile && profile.age === 30 && profile.height_cm === 170 && profile.weight_kg === 70;
 
   return (
     <div className="stack">
       <h1>{profile?.name ? `Hi ${profile.name}` : "Welcome"} 👋</h1>
       {needsProfile && (
         <div className="card highlight">
-          Start by filling in your <a href="#profile">profile</a>. The coach uses it, with your workout log
+          Start by filling in your <a href="#profile">profile</a> (age, height, weight, goal). The coach uses it, with your workout log
           and form checks, to personalise everything.
         </div>
       )}

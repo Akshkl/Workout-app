@@ -1,22 +1,32 @@
-import { Component as ReactComponent, type ReactNode, useEffect, useState } from "react";
-import { api, type Health } from "./api";
+import { Component as ReactComponent, lazy, type ReactNode, Suspense, useEffect, useState } from "react";
+import { health, startBackgroundSync } from "./lib/data";
+import { getServerUrl, useAuth, useConnection } from "./lib/http";
+import { checkLocalModel, useLocalStatus } from "./lib/localLLM";
+import { usePendingCount } from "./lib/store";
+import type { Health } from "./lib/types";
+import AuthScreen from "./pages/AuthScreen";
 import Coach from "./pages/Coach";
+import Connect from "./pages/Connect";
 import Dashboard from "./pages/Dashboard";
-import FormCheck from "./pages/FormCheck";
 import Plans from "./pages/Plans";
 import ProfilePage from "./pages/Profile";
+import Settings from "./pages/Settings";
 import Workouts from "./pages/Workouts";
 
-const PAGES = {
-  dashboard: { label: "Dashboard", Component: Dashboard },
-  coach: { label: "Coach", Component: Coach },
-  plans: { label: "Plans", Component: Plans },
-  form: { label: "Form check", Component: FormCheck },
-  workouts: { label: "Workouts", Component: Workouts },
-  profile: { label: "Profile", Component: ProfilePage },
-} as const;
+// The pose-detection library is large; load it only when the camera page is opened.
+const FormCheck = lazy(() => import("./pages/FormCheck"));
 
-export type PageId = keyof typeof PAGES;
+const PAGES = {
+  dashboard: { label: "Home", icon: "🏠", Component: Dashboard },
+  coach: { label: "Coach", icon: "💬", Component: Coach },
+  plans: { label: "Plans", icon: "📋", Component: Plans },
+  form: { label: "Form", icon: "📷", Component: FormCheck },
+  workouts: { label: "Log", icon: "🏋️", Component: Workouts },
+  profile: { label: "Profile", icon: "👤", Component: ProfilePage },
+  settings: { label: "Settings", icon: "⚙️", Component: Settings },
+} as const;
+type PageId = keyof typeof PAGES;
+const TABS: PageId[] = ["dashboard", "coach", "plans", "form", "workouts"];
 
 const currentPage = (): PageId => {
   const h = location.hash.slice(1);
@@ -24,49 +34,85 @@ const currentPage = (): PageId => {
 };
 
 export default function App() {
+  const auth = useAuth();
+  const [server, setServer] = useState(getServerUrl);
+  if (server === null) return <Connect onConnected={() => setServer(getServerUrl())} />;
+  if (!auth) return <AuthScreen onChangeServer={() => { localStorage.removeItem("wa.server"); setServer(null); }} />;
+  return <Shell key={auth.user.id} />;
+}
+
+function Shell() {
   const [page, setPage] = useState<PageId>(currentPage);
-  const [health, setHealth] = useState<Health | null>(null);
+  const [pcHealth, setPcHealth] = useState<Health | null>(null);
+  const connection = useConnection();
+  const pending = usePendingCount();
+  const local = useLocalStatus();
 
   useEffect(() => {
     const onHash = () => setPage(currentPage());
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    void checkLocalModel();
+    const stop = startBackgroundSync();
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      stop();
+    };
   }, []);
 
   useEffect(() => {
-    api.health().then(setHealth).catch(() => setHealth(null));
-  }, [page]);
+    health().then(setPcHealth).catch(() => setPcHealth(null));
+  }, [page, connection]);
 
+  const llm = pcHealth?.llm;
+  const offline = connection === "offline";
+  const pcModelReady = !offline && llm?.reachable && llm.model_available;
+  const backupReady = local.state === "ready" || local.state === "downloaded";
   const { Component } = PAGES[page];
-  const llm = health?.llm;
+
   return (
     <div className="app">
       <header>
-        <div className="brand">🏋️ Personal Trainer</div>
-        <nav>
-          {(Object.keys(PAGES) as PageId[]).map((id) => (
-            <a key={id} href={`#${id}`} className={id === page ? "active" : ""}>
-              {PAGES[id].label}
-            </a>
+        <a className="brand" href="#dashboard">🏋️ <span>Trainer</span></a>
+        <nav className="top-nav">
+          {TABS.map((id) => (
+            <a key={id} href={`#${id}`} className={id === page ? "active" : ""}>{PAGES[id].label}</a>
           ))}
         </nav>
-        <span className={`status ${llm?.reachable && llm.model_available ? "ok" : "bad"}`}
-              title={llm?.error ?? llm?.base_url}>
-          {!health ? "API offline" : !llm?.reachable ? "Model offline" : !llm.model_available
-            ? `Model ${llm.model} not pulled` : `Model: ${llm.model}`}
-        </span>
+        <a href="#settings" className={`status ${offline ? "bad" : pcModelReady ? "ok" : "warn"}`}>
+          {offline ? (backupReady ? "📱 Backup coach" : "PC offline") : pcModelReady ? "PC coach" : "PC: no model"}
+          {pending > 0 && ` · ${pending}⏳`}
+        </a>
+        <a href="#profile" className="icon-link" aria-label="Profile">👤</a>
+        <a href="#settings" className="icon-link" aria-label="Settings">⚙️</a>
       </header>
-      {health && llm && (!llm.reachable || !llm.model_available) && (
+      {offline && (
         <div className="banner">
-          The coach needs a local model. Install <a href="https://ollama.com" target="_blank">Ollama</a>, then
-          run <code>ollama pull {llm.model}</code>. Form check, logging and targets still work without it.
+          Can't reach your PC, so you're seeing data saved on this phone. New workouts and form checks are kept here
+          and sync automatically when the PC is back.{" "}
+          {backupReady ? "The backup coach on your phone answers for now." : <a href="#settings">Set up the backup coach</a>}
+        </div>
+      )}
+      {!offline && llm && !pcModelReady && (
+        <div className="banner">
+          The coach model isn't running on your PC (start Ollama and run <code>ollama pull {llm.model}</code>).
+          {backupReady ? " Using the backup coach on your phone meanwhile." : ""}
         </div>
       )}
       <main>
         <ErrorBoundary key={page}>
-          <Component />
+          <Suspense fallback={<p className="muted">Loading…</p>}>
+            <Component />
+          </Suspense>
         </ErrorBoundary>
       </main>
+      <nav className="bottom-nav">
+        {TABS.map((id) => (
+          <a key={id} href={`#${id}`} className={id === page ? "active" : ""}>
+            <span>{PAGES[id].icon}</span>
+            {PAGES[id].label}
+          </a>
+        ))}
+      </nav>
     </div>
   );
 }

@@ -18,9 +18,10 @@ class Settings:
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "llama3.1:8b"))
     llm_temperature: float = field(default_factory=lambda: float(_env("LLM_TEMPERATURE", "0.6")))
     llm_timeout_s: float = field(default_factory=lambda: float(_env("LLM_TIMEOUT_S", "300")))
-    cors_origins: list[str] = field(
-        default_factory=lambda: _env("CORS_ORIGINS", "http://localhost:5173").split(",")
-    )
+    # Anyone with this code can create an account. If empty, only the very first account can be
+    # created (the server owner's) and sign-up is closed after that.
+    signup_code: str = field(default_factory=lambda: _env("SIGNUP_CODE", ""))
+    token_ttl_days: int = field(default_factory=lambda: int(_env("TOKEN_TTL_DAYS", "90")))
 
 
 settings = Settings()
