@@ -272,8 +272,10 @@ stateDiagram-v2
   workflow (`.github/workflows/store-model.yml`). Every deploy copies them from that branch into the site,
   so the phone downloads them from GitHub Pages and nothing depends on Hugging Face after that first run.
   - A separate branch keeps `main` small, so cloning the code stays fast.
-  - Every file is under GitHub's 100 MB limit (checked by the workflow), so plain git works; Git LFS
-    isn't used because GitHub Pages doesn't serve LFS files.
+  - GitHub rejects files over 100 MB, and one weight file is bigger, so files over 90 MB are stored as
+    numbered pieces (`params_shard_0.bin.part-00`, `-01`, ...) with a SHA-256 checksum. Each deploy joins
+    them back and checks the checksum before publishing. Git LFS isn't used because GitHub Pages
+    doesn't serve LFS files.
   - The branch is replaced on each run (a single commit), so changing the model doesn't pile up old copies.
   - If the branch doesn't exist, the deploy falls back to downloading from Hugging Face.
 - **Download:** once, from **Settings**, stored in the browser's cache storage. Runs in a Web Worker on

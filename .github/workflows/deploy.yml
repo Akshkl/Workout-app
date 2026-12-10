@@ -69,9 +69,19 @@ jobs:
         with:
           ref: backup-model
           path: frontend/public/models
-      - name: Tidy stored model files
+      - name: Reassemble and verify stored model files
         if: steps.stored_model.outcome == 'success'
-        run: rm -rf frontend/public/models/.git frontend/public/models/README.md
+        working-directory: frontend/public/models
+        run: |
+          rm -rf .git README.md
+          # Files over GitHub's 100 MB limit are stored as numbered pieces; join them back.
+          find . -name '*.part-00' | while read -r first; do
+            f="${first%.part-00}"
+            cat "$f".part-* > "$f"
+            rm "$f".part-*
+          done
+          if [ -s split-files.sha256 ]; then sha256sum -c split-files.sha256; fi
+          rm -f split-files.sha256
       - name: Cache backup coach model (Hugging Face fallback)
         if: steps.stored_model.outcome != 'success'
         uses: actions/cache@v4

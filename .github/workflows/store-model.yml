@@ -35,11 +35,21 @@ jobs:
           WEB_LLM_MODEL: ${{ inputs.model }}
         run: node scripts/fetch-llm-model.mjs "$RUNNER_TEMP/backup-model"
 
-      - name: Check every file fits GitHub's 100 MB limit
+      # GitHub rejects files over 100 MB, and some weight files are bigger. Store those in 90 MB
+      # pieces (file.part-00, file.part-01, ...) plus a checksum; deploys join and verify them.
+      - name: Split files over GitHub's 100 MB limit
+        working-directory: ${{ runner.temp }}/backup-model
         run: |
-          big=$(find "$RUNNER_TEMP/backup-model" -type f -size +95M)
-          if [ -n "$big" ]; then echo "Files too large for git: $big"; exit 1; fi
-          du -sh "$RUNNER_TEMP/backup-model"
+          : > split-files.sha256
+          find . -type f -size +90M | sort | while read -r f; do
+            sha256sum "$f" >> split-files.sha256
+            split -b 90M -d -a 2 "$f" "$f.part-"
+            rm "$f"
+            echo "Split $f into $(ls "$f".part-* | wc -l) pieces"
+          done
+          big=$(find . -type f -size +95M)
+          if [ -n "$big" ]; then echo "Still too large for git: $big"; exit 1; fi
+          du -sh .
 
       - name: Commit to the backup-model branch
         working-directory: ${{ runner.temp }}/backup-model
