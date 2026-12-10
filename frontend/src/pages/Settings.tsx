@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { pendingPhoneData, uploadPhoneData, logout, syncNow } from "../lib/data";
 import { getCloudConfig, PRESETS, setCloudConfig, testCloud, type CloudConfig } from "../lib/cloudLLM";
 import { getAuth, getServerUrl, isStandalone, leaveStandalone, setServerUrl, useConnection } from "../lib/http";
-import { checkLocalModel, deleteLocalModel, loadLocalModel, useLocalStatus } from "../lib/localLLM";
+import { checkLocalModel, deleteLocalModel, diagnostics, loadLocalModel, useLocalStatus } from "../lib/localLLM";
 import { getCache, usePendingCount } from "../lib/store";
 
 export default function Settings() {
@@ -107,6 +107,7 @@ export default function Settings() {
             <button className="secondary" onClick={() => loadLocalModel().catch(() => {})}>Try again</button>
           </>
         )}
+        <Diagnostics />
       </div>
 
       <div className="card">
@@ -248,5 +249,28 @@ function PhoneOnlySettings() {
         </label>
       </div>
     </>
+  );
+}
+
+function Diagnostics() {
+  const [text, setText] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const show = async () => setText(await diagnostics());
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text ?? "");
+      setCopied(true);
+    } catch { /* select-and-copy by hand instead */ }
+  };
+  return (
+    <details onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && !text && show()}>
+      <summary className="muted small">Diagnostics (if the backup coach won't load)</summary>
+      {text ? (
+        <>
+          <pre className="diag">{text}</pre>
+          <button className="secondary" onClick={copy}>{copied ? "Copied ✓" : "Copy details"}</button>
+        </>
+      ) : <p className="muted small">Checking…</p>}
+    </details>
   );
 }
