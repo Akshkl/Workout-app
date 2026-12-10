@@ -79,8 +79,26 @@ function loadManifest(): Promise<ModelManifest | null> {
   return manifestPromise;
 }
 
-function appConfig(m: ModelManifest): AppConfig {
+type Backend = "cache" | "indexeddb";
+const BACKEND_KEY = "wa.llm.cache";
+
+/** Safari loses big files (our largest is 125 MB) in the Cache API, so iPhones/Macs use IndexedDB. */
+function isSafari() {
+  const ua = navigator.userAgent;
+  return /iPhone|iPad|iPod/.test(ua) || (/Safari/.test(ua) && !/Chrome|Chromium|CriOS|Edg|Android/.test(ua));
+}
+function backend(): Backend {
+  const saved = localStorage.getItem(BACKEND_KEY);
+  if (saved === "cache" || saved === "indexeddb") return saved;
+  return isSafari() ? "indexeddb" : "cache";
+}
+
+/** A file came back empty or short from storage: the saved copy is broken, not the model. */
+const brokenCache = (msg: string) => /exceeds shard size|shard size 0|Unexpected end|NotReadableError/i.test(msg);
+
+function appConfig(m: ModelManifest, cacheBackend: Backend = backend()): AppConfig {
   return {
+    cacheBackend,
     model_list: [
       {
         model: modelsBase() + m.model_id + "/",
@@ -115,7 +133,14 @@ export async function checkLocalModel(): Promise<LocalStatus> {
     setStatus({ state: "unsupported", reason: "The backup model isn't included in this build of the app." });
     return status;
   }
-  const { hasModelInCache } = await import("@mlc-ai/web-llm");
+  const { hasModelInCache, deleteModelAllInfoInCache } = await import("@mlc-ai/web-llm");
+  if (backend() === "indexeddb") {
+    // Free the space taken by an older copy saved in the Cache API (Safari breaks the biggest file there).
+    const old = appConfig(manifest, "cache");
+    if (await hasModelInCache(manifest.model_id, old).catch(() => false)) {
+      await deleteModelAllInfoInCache(manifest.model_id, old).catch(() => {});
+    }
+  }
   const cached = await hasModelInCache(manifest.model_id, appConfig(manifest)).catch(() => false);
   setStatus({ state: cached ? "downloaded" : "not-downloaded", manifest });
   return status;
@@ -141,33 +166,51 @@ export function loadLocalModel(): Promise<MLCEngineInterface> {
     if (problem) fail(problem);
 
     const webllm = await import("@mlc-ai/web-llm");
-    const config = {
-      appConfig: appConfig(manifest),
-      initProgressCallback: (p: { progress: number; text: string }) =>
-        setStatus({ state: "loading", manifest, progress: p.progress, text: p.text }),
-    };
     localStorage.setItem(LOADING_KEY, new Date().toISOString());
-    let workerError = "";
-    // Preferred: a background thread, so the app stays responsive while the model thinks.
-    const worker = new Worker(new URL("./llmWorker.ts", import.meta.url), { type: "module" });
-    try {
-      const e = await webllm.CreateWebWorkerMLCEngine(worker, manifest.model_id, config);
-      localStorage.removeItem(LOADING_KEY);
-      setStatus({ state: "ready", manifest });
-      return e;
-    } catch (err) {
-      worker.terminate();
-      workerError = (err as Error).message || String(err);
-    }
-    // Some browsers (notably Safari) don't give background threads GPU access: retry on the page.
-    try {
+
+    const attempt = async (): Promise<MLCEngineInterface> => {
+      const config = {
+        appConfig: appConfig(manifest),
+        initProgressCallback: (p: { progress: number; text: string }) =>
+          setStatus({ state: "loading", manifest, progress: p.progress, text: p.text }),
+      };
+      let workerError = "";
+      // Preferred: a background thread, so the app stays responsive while the model thinks.
+      const worker = new Worker(new URL("./llmWorker.ts", import.meta.url), { type: "module" });
+      try {
+        return await webllm.CreateWebWorkerMLCEngine(worker, manifest.model_id, config);
+      } catch (err) {
+        worker.terminate();
+        workerError = (err as Error).message || String(err);
+        if (brokenCache(workerError)) throw err;
+      }
+      // Some browsers (notably Safari) don't give background threads GPU access: retry on the page.
       setStatus({ state: "loading", manifest, progress: 0, text: "Retrying without a background thread…" });
-      const e = await webllm.CreateMLCEngine(manifest.model_id, config);
+      try {
+        return await webllm.CreateMLCEngine(manifest.model_id, config);
+      } catch (err) {
+        throw new Error(`${(err as Error).message || String(err)} (background thread: ${workerError})`);
+      }
+    };
+
+    try {
+      let e: MLCEngineInterface;
+      try {
+        e = await attempt();
+      } catch (err) {
+        const msg = (err as Error).message || String(err);
+        if (!brokenCache(msg)) throw err;
+        // The saved copy is damaged: throw it away (in every storage type) and download again into IndexedDB.
+        setStatus({ state: "loading", manifest, progress: 0, text: "Saved copy was damaged. Downloading it again…" });
+        await clearAllCaches(manifest);
+        localStorage.setItem(BACKEND_KEY, "indexeddb");
+        e = await attempt();
+      }
       localStorage.removeItem(LOADING_KEY);
       setStatus({ state: "ready", manifest });
       return e;
     } catch (err) {
-      return fail(`${(err as Error).message || String(err)} (background thread: ${workerError})`);
+      return fail((err as Error).message || String(err));
     }
   })();
   return engine;
@@ -200,10 +243,27 @@ export async function diagnostics(): Promise<string> {
     if (est) lines.push(`Storage: ${Math.round((est.usage ?? 0) / 1e6)} MB used of ${Math.round((est.quota ?? 0) / 1e6)} MB`);
   } catch { /* not supported */ }
   const m = await loadManifest();
-  lines.push(`Model: ${m ? `${m.model_id} (${m.size_mb} MB)` : "not in this build"}`, `Status: ${status.state}`);
+  lines.push(`Model: ${m ? `${m.model_id} (${m.size_mb} MB)` : "not in this build"}`, `Status: ${status.state}`, `Storage type: ${backend()}`);
+  if (m) {
+    // Does the site serve the biggest file in full? (Expect 131334144 bytes.)
+    try {
+      const r = await fetch(modelsBase() + m.model_id + "/resolve/main/params_shard_0.bin", { headers: { Range: "bytes=0-0" }, cache: "no-store" });
+      lines.push(`Largest file on site: HTTP ${r.status}, ${r.headers.get("content-range") ?? r.headers.get("content-length") ?? "size unknown"}`);
+      await r.body?.cancel();
+    } catch (e) {
+      lines.push(`Largest file on site: fetch failed (${(e as Error).message})`);
+    }
+  }
   const err = lastLoadError();
   if (err) lines.push(`Last error (${err.at}): ${err.reason}`);
   return lines.join("\n");
+}
+
+async function clearAllCaches(manifest: ModelManifest) {
+  const { deleteModelAllInfoInCache } = await import("@mlc-ai/web-llm");
+  for (const b of ["cache", "indexeddb"] as const) {
+    await deleteModelAllInfoInCache(manifest.model_id, appConfig(manifest, b)).catch(() => {});
+  }
 }
 
 export async function deleteLocalModel() {
@@ -213,8 +273,7 @@ export async function deleteLocalModel() {
     (await engine.catch(() => null))?.unload();
     engine = null;
   }
-  const { deleteModelAllInfoInCache } = await import("@mlc-ai/web-llm");
-  await deleteModelAllInfoInCache(manifest.model_id, appConfig(manifest));
+  await clearAllCaches(manifest);
   setStatus({ state: "not-downloaded", manifest });
 }
 
