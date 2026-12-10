@@ -35,6 +35,7 @@ vi.mock("./http", async (orig) => {
 });
 
 vi.mock("./localLLM", () => ({
+  errorText: (e: unknown) => (e as Error)?.message ?? String(e),
   localModelAvailable: () => phone.available,
   getLocalStatus: () => ({ state: phone.available ? "ready" : "not-downloaded" }),
   streamLocal: vi.fn(async (messages: unknown[], onText: (t: string) => void) => {

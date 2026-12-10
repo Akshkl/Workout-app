@@ -8,7 +8,7 @@ import {
   getConnection, HttpError, isStandalone, OfflineError, request, setAuth, streamFromServer, type Auth,
 } from "./http";
 import { archiveLocalDb, readDb, type LocalDb } from "./localServer";
-import { getLocalStatus, localModelAvailable, streamLocal } from "./localLLM";
+import { errorText, getLocalStatus, localModelAvailable, streamLocal } from "./localLLM";
 import { formFeedbackPrompt, offlineActivity } from "./prompts";
 import {
   addToOutbox, getCache, getOutbox, newId, removeFromOutbox, updateCache, updateOutboxItem, type Cache,
@@ -163,7 +163,7 @@ async function withFallback(
     const text = await streamLocal(local.messages(), onText, local.maxTokens);
     return { text, source: "phone", pcReachable };
   } catch (e) {
-    return { text: "", error: `Backup coach failed: ${(e as Error).message}`, source: "phone", pcReachable };
+    return { text: "", error: `Backup coach failed: ${errorText(e)}`, source: "phone", pcReachable };
   }
 }
 

@@ -39,6 +39,27 @@ export function useLocalStatus(): LocalStatus {
 const LOADING_KEY = "wa.llm.loading";
 const ERROR_KEY = "wa.llm.lastError";
 
+/** Turn whatever was thrown (Error, string, GPU error object, worker message…) into readable text. */
+export function errorText(e: unknown): string {
+  if (e == null) return "unknown error";
+  if (typeof e === "string") return e || "unknown error";
+  const o = e as { message?: unknown; reason?: unknown; name?: unknown; type?: unknown };
+  for (const v of [o.message, o.reason, o.type]) {
+    if (typeof v === "string" && v) return typeof o.name === "string" && o.name && o.name !== "Error" ? `${o.name}: ${v}` : v;
+    if (v && typeof v === "object") return errorText(v);
+  }
+  if (typeof o.name === "string" && o.name) return o.name;
+  try {
+    const j = JSON.stringify(e);
+    if (j && j !== "{}") return j;
+  } catch { /* circular */ }
+  const str = String(e);
+  return str === "[object Object]" ? `${(e as object).constructor?.name ?? "Object"} with no message` : str;
+}
+
+const MEMORY_HINT =
+  "The phone's GPU probably ran out of memory while writing the answer. Close other apps and browser tabs, then try again.";
+
 function rememberError(reason: string) {
   localStorage.setItem(ERROR_KEY, JSON.stringify({ reason, at: new Date().toISOString() }));
 }
@@ -181,7 +202,7 @@ export function loadLocalModel(): Promise<MLCEngineInterface> {
         return await webllm.CreateWebWorkerMLCEngine(worker, manifest.model_id, config);
       } catch (err) {
         worker.terminate();
-        workerError = (err as Error).message || String(err);
+        workerError = errorText(err);
         if (brokenCache(workerError)) throw err;
       }
       // Some browsers (notably Safari) don't give background threads GPU access: retry on the page.
@@ -189,7 +210,7 @@ export function loadLocalModel(): Promise<MLCEngineInterface> {
       try {
         return await webllm.CreateMLCEngine(manifest.model_id, config);
       } catch (err) {
-        throw new Error(`${(err as Error).message || String(err)} (background thread: ${workerError})`);
+        throw new Error(`${errorText(err)} (background thread: ${workerError})`);
       }
     };
 
@@ -198,7 +219,7 @@ export function loadLocalModel(): Promise<MLCEngineInterface> {
       try {
         e = await attempt();
       } catch (err) {
-        const msg = (err as Error).message || String(err);
+        const msg = errorText(err);
         if (!brokenCache(msg)) throw err;
         // The saved copy is damaged: throw it away (in every storage type) and download again into IndexedDB.
         setStatus({ state: "loading", manifest, progress: 0, text: "Saved copy was damaged. Downloading it again…" });
@@ -210,7 +231,7 @@ export function loadLocalModel(): Promise<MLCEngineInterface> {
       setStatus({ state: "ready", manifest });
       return e;
     } catch (err) {
-      return fail((err as Error).message || String(err));
+      return fail(errorText(err));
     }
   })();
   return engine;
@@ -286,11 +307,23 @@ export async function streamLocal(
   maxTokens = 800,
 ): Promise<string> {
   const e = await loadLocalModel();
-  const chunks = await e.chat.completions.create({ messages, stream: true, max_tokens: maxTokens, temperature: 0.6 });
   let text = "";
-  for await (const chunk of chunks) {
-    text += chunk.choices[0]?.delta?.content ?? "";
-    onText(text);
+  try {
+    const chunks = await e.chat.completions.create({ messages, stream: true, max_tokens: maxTokens, temperature: 0.6 });
+    for await (const chunk of chunks) {
+      text += chunk.choices[0]?.delta?.content ?? "";
+      onText(text);
+    }
+    return text;
+  } catch (err) {
+    let reason = errorText(err);
+    if (/unknown error|no message|device.*lost|out of memory|OperationError/i.test(reason)) reason += `. ${MEMORY_HINT}`;
+    rememberError(`While answering: ${reason}`);
+    // The engine may be unusable now (e.g. GPU device lost): start fresh next time.
+    engine = null;
+    const manifest = await loadManifest();
+    if (manifest) setStatus({ state: "downloaded", manifest });
+    void e.unload().catch(() => {});
+    throw new Error(reason);
   }
-  return text;
 }
